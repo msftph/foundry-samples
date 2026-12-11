@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "location": {
+      "value": "eastus"
+    },
+    "agentSubnetId": {
+      "value": "/subscriptions/<workload-subscription-id>/resourceGroups/<network-resource-group>/providers/Microsoft.Network/virtualNetworks/<vnet-name>/subnets/<agent-subnet-name>"
+    },
+    "privateEndpointSubnetId": {
+      "value": "/subscriptions/<workload-subscription-id>/resourceGroups/<network-resource-group>/providers/Microsoft.Network/virtualNetworks/<vnet-name>/subnets/<private-endpoint-subnet-name>"
+    },
+    "dnsZonesResourceGroupName": {
+      "value": "<private-dns-resource-group>"
+    },
+    "dnsZonesSubscriptionId": {
+      "value": "<infrastructure-subscription-id>"
+    },
+    "resourceNamePrefix": {
+      "value": "aifoundry"
+    },
+    "modelName": {
+      "value": "gpt-4o"
+    },
+    "modelFormat": {
+      "value": "OpenAI"
+    },
+    "modelVersion": {
+      "value": "2024-11-20"
+    },
+    "modelSkuName": {
+      "value": "GlobalStandard"
+    },
+    "modelCapacity": {
+      "value": 1
+    }
+  }
+}

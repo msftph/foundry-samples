@@ -1,0 +1,12 @@
+{
+  "$schema": "https://aka.ms/azure-quickstart-templates-metadata-schema#",
+  "type": "QuickStart",
+  "itemDisplayName": "Standard Agent Setup with Bring-Your-Own Virtual Network",
+  "description": "Deploy Microsoft Foundry Agent Service with existing virtual network subnets, cross-subscription private DNS zones, customer-managed agent data stores, and private tracing.",
+  "summary": "Bicep equivalent of Terraform 15b for an existing VNet and centralized private DNS.",
+  "githubUsername": "msftph",
+  "dateUpdated": "2026-12-10",
+  "environments": [
+    "AzureCloud"
+  ]
+}

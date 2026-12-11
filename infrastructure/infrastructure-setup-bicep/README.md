@@ -53,3 +53,11 @@ Azure AI Agent Service offers three deployment modes optimized for agent workloa
     - These resources are connected to your project to store files, threads, and vector data.
   - Bring your own Virtual Network and subnets (or one will be created for you)
   - Higher cost with this setup because you also pay for the usage of Azure Storage, Azure AI Search, and Cosmos DB resources
+
+### [15b-private-network-standard-agent-setup-byovnet/](./15b-private-network-standard-agent-setup-byovnet/README.md)
+
+- Bicep equivalent of Terraform template 15b for an existing VNet and centralized private DNS:
+  - Uses existing delegated agent and private endpoint subnets without modifying them.
+  - References existing private DNS zones, including zones in a separate infrastructure subscription.
+  - Creates Foundry, a project, a model deployment, Storage, Cosmos DB, AI Search, private endpoints, and project RBAC.
+  - Includes private agent tracing through Application Insights and Azure Monitor Private Link Scope.
