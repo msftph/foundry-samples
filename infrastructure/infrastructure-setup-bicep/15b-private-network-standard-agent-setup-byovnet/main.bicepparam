@@ -12,3 +12,6 @@ param modelFormat = 'OpenAI'
 param modelVersion = '2024-11-20'
 param modelSkuName = 'GlobalStandard'
 param modelCapacity = 1
+
+// For staged deployment, use false for infrastructure, then true after initial RBAC propagates.
+param deployCapabilityHost = true

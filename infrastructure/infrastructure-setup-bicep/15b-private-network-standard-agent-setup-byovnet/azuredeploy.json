@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.41.2.15936",
-      "templateHash": "8327735117959303864"
+      "templateHash": "8362042271620821411"
     }
   },
   "parameters": {
@@ -88,11 +88,20 @@
       "metadata": {
         "description": "Model deployment capacity in units of the selected SKU."
       }
+    },
+    "deployCapabilityHost": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Deploy the project capability host and its post-provisioning data-plane role assignments. Set false for the infrastructure phase, then true in a subsequent deployment after initial RBAC has propagated."
+      }
     }
   },
   "variables": {
     "suffix": "[substring(uniqueString(resourceGroup().id), 0, 6)]",
-    "accountName": "[format('{0}{1}', parameters('resourceNamePrefix'), variables('suffix'))]",
+    "invalidPrefixCharacters": "[filter(range(0, length(parameters('resourceNamePrefix'))), lambda('i', not(contains('abcdefghijklmnopqrstuvwxyz0123456789', substring(parameters('resourceNamePrefix'), lambdaVariables('i'), 1)))))]",
+    "validatedResourceNamePrefix": "[if(empty(variables('invalidPrefixCharacters')), parameters('resourceNamePrefix'), fail('resourceNamePrefix must contain only lowercase letters and digits.'))]",
+    "accountName": "[format('{0}{1}', variables('validatedResourceNamePrefix'), variables('suffix'))]",
     "projectName": "[format('project{0}', variables('suffix'))]",
     "monitorDnsZones": {
       "privatelink.monitor.azure.com": "[parameters('dnsZonesResourceGroupName')]",
@@ -299,21 +308,7 @@
       ]
     },
     {
-      "type": "Microsoft.Authorization/roleAssignments",
-      "apiVersion": "2022-04-01",
-      "scope": "[resourceId('Microsoft.Storage/storageAccounts', format('{0}storage', variables('accountName')))]",
-      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', format('{0}storage', variables('accountName'))), resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName')), 'storage-blob-data-contributor')]",
-      "properties": {
-        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')]",
-        "principalId": "[reference(resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName')), '2025-06-01', 'full').identity.principalId]",
-        "principalType": "ServicePrincipal"
-      },
-      "dependsOn": [
-        "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName'))]",
-        "[resourceId('Microsoft.Storage/storageAccounts', format('{0}storage', variables('accountName')))]"
-      ]
-    },
-    {
+      "condition": "[parameters('deployCapabilityHost')]",
       "type": "Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments",
       "apiVersion": "2024-11-15",
       "name": "[format('{0}/{1}', format('{0}cosmosdb', variables('accountName')), guid(resourceId('Microsoft.DocumentDB/databaseAccounts', format('{0}cosmosdb', variables('accountName'))), resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName')), 'cosmos-data-contributor'))]",
@@ -1059,6 +1054,61 @@
     {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
+      "name": "project-storage-contributor",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "azureStorageName": {
+            "value": "[format('{0}storage', variables('accountName'))]"
+          },
+          "projectPrincipalId": {
+            "value": "[reference(resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName')), '2025-06-01', 'full').identity.principalId]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.41.2.15936",
+              "templateHash": "10088093552813477461"
+            }
+          },
+          "parameters": {
+            "azureStorageName": {
+              "type": "string"
+            },
+            "projectPrincipalId": {
+              "type": "string"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('azureStorageName'))]",
+              "name": "[guid(parameters('projectPrincipalId'), resourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'), resourceId('Microsoft.Storage/storageAccounts', parameters('azureStorageName')))]",
+              "properties": {
+                "principalId": "[parameters('projectPrincipalId')]",
+                "roleDefinitionId": "[resourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')]",
+                "principalType": "ServicePrincipal"
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName'))]",
+        "[resourceId('Microsoft.Storage/storageAccounts', format('{0}storage', variables('accountName')))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
       "name": "project-search-roles",
       "properties": {
         "expressionEvaluationOptions": {
@@ -1129,6 +1179,7 @@
       ]
     },
     {
+      "condition": "[parameters('deployCapabilityHost')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "project-capability-host",
@@ -1227,7 +1278,7 @@
         "[resourceId('Microsoft.CognitiveServices/accounts/projects/connections', variables('accountName'), variables('projectName'), format('{0}search', variables('accountName')))]",
         "[resourceId('Microsoft.Resources/deployments', 'project-search-roles')]",
         "[resourceId('Microsoft.CognitiveServices/accounts/projects/connections', variables('accountName'), variables('projectName'), format('{0}storage', variables('accountName')))]",
-        "[extensionResourceId(resourceId('Microsoft.Storage/storageAccounts', format('{0}storage', variables('accountName'))), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.Storage/storageAccounts', format('{0}storage', variables('accountName'))), resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName')), 'storage-blob-data-contributor'))]"
+        "[resourceId('Microsoft.Resources/deployments', 'project-storage-contributor')]"
       ]
     },
     {
@@ -1281,6 +1332,7 @@
       ]
     },
     {
+      "condition": "[parameters('deployCapabilityHost')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "project-storage-owner",
@@ -1390,6 +1442,9 @@
           },
           "dnsZonesSubscriptionId": {
             "value": "[parameters('dnsZonesSubscriptionId')]"
+          },
+          "existingBlobDnsZoneId": {
+            "value": "[resourceId(parameters('dnsZonesSubscriptionId'), parameters('dnsZonesResourceGroupName'), 'Microsoft.Network/privateDnsZones', 'privatelink.blob.core.windows.net')]"
           }
         },
         "template": {
@@ -1399,7 +1454,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.41.2.15936",
-              "templateHash": "5101141779322531977"
+              "templateHash": "8312872259063812145"
             }
           },
           "parameters": {
@@ -1457,6 +1512,13 @@
               "metadata": {
                 "description": "Subscription ID where existing Azure Monitor private DNS zones are located. Defaults to the current subscription."
               }
+            },
+            "existingBlobDnsZoneId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Optional resource ID of an existing blob private DNS zone to associate with the AMPLS endpoint. The zone and its VNet links are not created or modified."
+              }
             }
           },
           "variables": {
@@ -1465,6 +1527,16 @@
                 "name": "monitorDnsZoneIds",
                 "count": "[length(variables('monitorDnsZoneNames'))]",
                 "input": "[if(empty(parameters('existingDnsZones')[variables('monitorDnsZoneNames')[copyIndex('monitorDnsZoneIds')]]), resourceId('Microsoft.Network/privateDnsZones', variables('monitorDnsZoneNames')[copyIndex('monitorDnsZoneIds')]), extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('dnsZonesSubscriptionId'), parameters('existingDnsZones')[variables('monitorDnsZoneNames')[copyIndex('monitorDnsZoneIds')]]), 'Microsoft.Network/privateDnsZones', variables('monitorDnsZoneNames')[copyIndex('monitorDnsZoneIds')]))]"
+              },
+              {
+                "name": "monitorDnsZoneConfigs",
+                "count": "[length(variables('monitorDnsZoneNames'))]",
+                "input": {
+                  "name": "[replace(variables('monitorDnsZoneNames')[copyIndex('monitorDnsZoneConfigs')], '.', '-')]",
+                  "properties": {
+                    "privateDnsZoneId": "[variables('monitorDnsZoneIds')[copyIndex('monitorDnsZoneConfigs')]]"
+                  }
+                }
               }
             ],
             "monitorDnsZoneNames": [
@@ -1572,18 +1644,7 @@
               "apiVersion": "2024-05-01",
               "name": "[format('{0}/{1}', format('ampls-tracing-{0}-pe', parameters('suffix')), 'ampls-dns')]",
               "properties": {
-                "copy": [
-                  {
-                    "name": "privateDnsZoneConfigs",
-                    "count": "[length(variables('monitorDnsZoneNames'))]",
-                    "input": {
-                      "name": "[replace(variables('monitorDnsZoneNames')[copyIndex('privateDnsZoneConfigs')], '.', '-')]",
-                      "properties": {
-                        "privateDnsZoneId": "[variables('monitorDnsZoneIds')[copyIndex('privateDnsZoneConfigs')]]"
-                      }
-                    }
-                  }
-                ]
+                "privateDnsZoneConfigs": "[concat(variables('monitorDnsZoneConfigs'), if(empty(parameters('existingBlobDnsZoneId')), createArray(), createArray(createObject('name', 'privatelink-blob-core-windows-net', 'properties', createObject('privateDnsZoneId', parameters('existingBlobDnsZoneId'))))))]"
               },
               "dependsOn": [
                 "[resourceId('Microsoft.Network/privateEndpoints', format('ampls-tracing-{0}-pe', parameters('suffix')))]",

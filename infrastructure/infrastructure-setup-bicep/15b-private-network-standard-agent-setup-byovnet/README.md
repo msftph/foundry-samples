@@ -16,7 +16,7 @@ It does not create or update the VNet, subnets, subnet delegation, private DNS z
 
 ## Resources
 
-- Microsoft Foundry account and project with system-assigned managed identities, a configurable model deployment, and a project capability host.
+- Microsoft Foundry account and project with system-assigned managed identities, a configurable model deployment, and an optional project capability host (enabled by default).
 - Standard ZRS Storage, single-region Cosmos DB for NoSQL, and Standard Azure AI Search, with project connections and RBAC for agent files, threads, and vectors.
 - Private endpoints and DNS zone groups for Foundry, Blob Storage, Cosmos DB, and AI Search.
 - Log Analytics, workspace-based Application Insights, an Azure Monitor Private Link Scope (AMPLS), its private endpoint, a project tracing connection, and project trace-reader roles.
@@ -38,7 +38,7 @@ For a template that can also create networking, see [template 15](../15-private-
    | Foundry | `privatelink.cognitiveservices.azure.com` |
    | Foundry | `privatelink.openai.azure.com` |
    | Foundry | `privatelink.services.ai.azure.com` |
-   | Storage | `privatelink.blob.core.windows.net` |
+   | Storage and Azure Monitor | `privatelink.blob.core.windows.net` |
    | Search | `privatelink.search.windows.net` |
    | Cosmos DB | `privatelink.documents.azure.com` |
    | Azure Monitor | `privatelink.monitor.azure.com` |
@@ -61,11 +61,13 @@ Edit `main.bicepparam`, replacing every `<...>` placeholder.
 | `privateEndpointSubnetId` | Full resource ID of the existing private endpoint subnet. |
 | `dnsZonesResourceGroupName` | Existing resource group containing all DNS zones listed above. |
 | `dnsZonesSubscriptionId` | Bare GUID of the DNS subscription; defaults to the workload subscription. |
-| `resourceNamePrefix` | 2-10 lowercase alphanumeric characters; defaults to `aifoundry`. |
+| `resourceNamePrefix` | 2-10 lowercase alphanumeric characters; defaults to `aifoundry`. Other characters fail template evaluation with an explicit error. |
 | `modelName`, `modelFormat`, `modelVersion`, `modelSkuName`, `modelCapacity` | Model deployment configuration. |
+| `deployCapabilityHost` | Deploy the project capability host and its post-provisioning data-plane role assignments. Defaults to `true`; set to `false` for the first phase of a staged deployment. |
 
 The deployment command's subscription and resource group replace Terraform's `subscription_id_resources` and `resource_group_name_resources`.
 Resource names use a deterministic suffix derived from the workload resource group, rather than Terraform's random suffix, so redeploying with unchanged parameters reuses the same names. This is a new deployment, not an in-place migration of Terraform-managed resources.
+Set `location` explicitly to the existing VNet's region; the resource group's metadata location can be different.
 
 ## Validate and deploy
 
@@ -87,12 +89,36 @@ az deployment group create --name foundry-byovnet --resource-group '<workload-re
 
 Outputs include the project endpoint and resource IDs. Access the private Foundry endpoint from the VNet, VPN, ExpressRoute, or a connected jump host.
 
+### Two-stage deployment
+
+Like [template 15a](../15a-private-network-evaluation-only-setup/add-project-capability-host.md), this template can provision the infrastructure first and add the project capability host later.
+For a new environment, use this approach to separate initial role assignment creation from capability-host provisioning without adding deployment scripts or a fixed sleep.
+
+1. **Infrastructure phase:** Set `deployCapabilityHost = false` in `main.bicepparam`, then run the validation, what-if, and deployment commands above. This creates the account, project, model, data stores, connections, private endpoints, tracing, and initial RBAC. It skips the project capability host, the Cosmos DB data contributor assignment, and the conditional Storage Blob Data Owner assignment. The account capability host is still created automatically by network injection. Standard agents are not ready to use yet.
+2. **Agent phase:** Confirm that the account, project, and automatically created account capability host are all `Succeeded`, and allow initial RBAC time to propagate. Then change only `deployCapabilityHost` to `true`. Repeat validation, what-if, and deployment using the **same subscription, resource group, and other parameter values**. The project capability host is created before its Cosmos DB data contributor and conditional Storage Blob Data Owner assignments.
+
+Unlike the evaluation-only 15a procedure, rerun **this full template** for the agent phase rather than deploying only the standalone capability-host module: the standard agent also needs those post-provisioning data-plane role assignments.
+Deterministic resource names preserve the infrastructure and project between phases. If deploying the generated ARM files instead of Bicep, rebuild both files after changing `main.bicepparam`.
+
+The phase boundary is manual; it does not detect whether RBAC is effective or guarantee propagation has completed. Seeing a role assignment listed is not proof of effective permissions. If capability-host provisioning reports a transient authorization error, allow more time and rerun the agent phase.
+Use incremental deployment mode (the default). Setting `deployCapabilityHost` back to `false` does not delete a previously created host or its assignments in incremental mode; it is not a cleanup mechanism.
+
+### Local regression checks
+
+After rebuilding `azuredeploy.json`, check phase conditions, dependency ordering, Storage role-assignment naming, and AMPLS DNS wiring without creating Azure resources:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
 ## Security and operational notes
 
 - Authentication and network settings match Terraform 15b: Foundry and Search allow Entra ID and API-key authentication but disable public network access. Storage disables shared keys and public blobs, denies network traffic by default, and retains the trusted Azure services exception. Cosmos DB disables local authentication and public access.
 - Application Insights uses private ingestion through AMPLS; public queries remain enabled, subject to authorization. The project receives Log Analytics Reader and Privileged Monitoring Data Reader on Application Insights to read traces, including GenAI content.
+- The existing blob private DNS zone is associated with both the Storage and AMPLS private endpoints, so Azure Monitor's blob records are populated without creating or relinking the shared zone.
 - The project receives Cosmos DB Operator, Storage Blob Data Contributor, Search Index Data Contributor, and Search Service Contributor before capability-host provisioning. Afterward, it receives Cosmos DB's built-in data contributor role at account scope and the same conditional Storage Blob Data Owner assignment as Terraform 15b, limited for blob-tag operations to this project's agent containers.
-- Bicep uses dependency ordering and explicit `ServicePrincipal` role-assignment types instead of Terraform's fixed identity/RBAC sleeps. Azure role propagation is eventually consistent; if capability-host provisioning reports authorization failures immediately after role creation, allow propagation and rerun the same deployment.
+- The Storage Blob Data Contributor assignment name includes the project's principal ID, so recreating a project identity does not try to update an immutable role assignment to a different principal.
+- Bicep uses dependency ordering and explicit `ServicePrincipal` role-assignment types instead of Terraform's fixed identity/RBAC sleeps. Use the two-stage deployment above to separate initial RBAC from capability-host provisioning. The default `deployCapabilityHost = true` preserves single-deployment behavior.
 - The delegated agent subnet cannot be shared across Foundry accounts. This template does not add private tools, APIM, ACR, or managed networking.
 
 ## Cleanup

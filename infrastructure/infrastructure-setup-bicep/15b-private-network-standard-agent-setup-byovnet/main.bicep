@@ -39,8 +39,18 @@ param modelSkuName string = 'GlobalStandard'
 @minValue(1)
 param modelCapacity int = 1
 
+@description('Deploy the project capability host and its post-provisioning data-plane role assignments. Set false for the infrastructure phase, then true in a subsequent deployment after initial RBAC has propagated.')
+param deployCapabilityHost bool = true
+
 var suffix = substring(uniqueString(resourceGroup().id), 0, 6)
-var accountName = '${resourceNamePrefix}${suffix}'
+var invalidPrefixCharacters = filter(
+  range(0, length(resourceNamePrefix)),
+  i => !contains('abcdefghijklmnopqrstuvwxyz0123456789', substring(resourceNamePrefix, i, 1))
+)
+var validatedResourceNamePrefix = empty(invalidPrefixCharacters)
+  ? resourceNamePrefix
+  : fail('resourceNamePrefix must contain only lowercase letters and digits.')
+var accountName = '${validatedResourceNamePrefix}${suffix}'
 var projectName = 'project${suffix}'
 var monitorDnsZones = {
   'privatelink.monitor.azure.com': dnsZonesResourceGroupName
@@ -308,16 +318,11 @@ module cosmosOperator '../15-private-network-standard-agent-setup/modules-networ
   }
 }
 
-resource storageContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: storage
-  name: guid(storage.id, project.id, 'storage-blob-data-contributor')
-  properties: {
-    roleDefinitionId: subscriptionResourceId(
-      'Microsoft.Authorization/roleDefinitions',
-      'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
-    )
-    principalId: project.identity.principalId
-    principalType: 'ServicePrincipal'
+module storageContributor '../15-private-network-standard-agent-setup/modules-network-secured/azure-storage-account-role-assignment.bicep' = {
+  name: 'project-storage-contributor'
+  params: {
+    azureStorageName: storage.name
+    projectPrincipalId: project.identity.principalId
   }
 }
 
@@ -330,7 +335,7 @@ module searchRoles '../15-private-network-standard-agent-setup/modules-network-s
 }
 
 // Network injection automatically creates the account capability host. Only create the project host.
-module projectCapabilityHost '../15-private-network-standard-agent-setup/modules-network-secured/add-project-capability-host.bicep' = {
+module projectCapabilityHost '../15-private-network-standard-agent-setup/modules-network-secured/add-project-capability-host.bicep' = if (deployCapabilityHost) {
   name: 'project-capability-host'
   params: {
     accountName: account.name
@@ -347,7 +352,7 @@ module projectCapabilityHost '../15-private-network-standard-agent-setup/modules
   ]
 }
 
-resource cosmosDataContributor 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-11-15' = {
+resource cosmosDataContributor 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-11-15' = if (deployCapabilityHost) {
   parent: cosmos
   name: guid(cosmos.id, project.id, 'cosmos-data-contributor')
   properties: {
@@ -368,7 +373,7 @@ module projectWorkspaceId '../15-private-network-standard-agent-setup/modules-ne
   }
 }
 
-module storageOwner '../15-private-network-standard-agent-setup/modules-network-secured/blob-storage-container-role-assignments.bicep' = {
+module storageOwner '../15-private-network-standard-agent-setup/modules-network-secured/blob-storage-container-role-assignments.bicep' = if (deployCapabilityHost) {
   name: 'project-storage-owner'
   params: {
     storageName: storage.name
@@ -414,6 +419,12 @@ module monitorPrivateLink '../15-private-network-standard-agent-setup/modules-ne
     peSubnetId: privateEndpointSubnetId
     existingDnsZones: monitorDnsZones
     dnsZonesSubscriptionId: dnsZonesSubscriptionId
+    existingBlobDnsZoneId: resourceId(
+      dnsZonesSubscriptionId,
+      dnsZonesResourceGroupName,
+      'Microsoft.Network/privateDnsZones',
+      'privatelink.blob.core.windows.net'
+    )
   }
   dependsOn: [
     accountEndpoint

@@ -37,7 +37,10 @@ param existingDnsZones object = {
 @description('Subscription ID where existing Azure Monitor private DNS zones are located. Defaults to the current subscription.')
 param dnsZonesSubscriptionId string = subscription().subscriptionId
 
-// Azure Monitor private DNS zones. Blob zone omitted: the standard templates already create + link it for BYO storage.
+@description('Optional resource ID of an existing blob private DNS zone to associate with the AMPLS endpoint. The zone and its VNet links are not created or modified.')
+param existingBlobDnsZoneId string = ''
+
+// The blob zone is managed by the storage deployment and can be associated separately below.
 var monitorDnsZoneNames = [
   'privatelink.monitor.azure.com'
   'privatelink.oms.opinsights.azure.com'
@@ -100,6 +103,15 @@ var monitorDnsZoneIds = [for zone in monitorDnsZoneNames: empty(existingDnsZones
   ? resourceId('Microsoft.Network/privateDnsZones', zone)
   : extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', dnsZonesSubscriptionId, existingDnsZones[zone]), 'Microsoft.Network/privateDnsZones', zone)]
 
+var monitorDnsZoneConfigs = [
+  for (zone, i) in monitorDnsZoneNames: {
+    name: replace(zone, '.', '-')
+    properties: {
+      privateDnsZoneId: monitorDnsZoneIds[i]
+    }
+  }
+]
+
 // 4. Private endpoint to the AMPLS (group 'azuremonitor') + DNS zone group.
 resource amplsPrivateEndpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = {
   name: 'ampls-tracing-${suffix}-pe'
@@ -130,12 +142,19 @@ resource amplsDnsZoneGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGro
   parent: amplsPrivateEndpoint
   name: 'ampls-dns'
   properties: {
-    privateDnsZoneConfigs: [for (zone, i) in monitorDnsZoneNames: {
-      name: replace(zone, '.', '-')
-      properties: {
-        privateDnsZoneId: monitorDnsZoneIds[i]
-      }
-    }]
+    privateDnsZoneConfigs: concat(
+      monitorDnsZoneConfigs,
+      empty(existingBlobDnsZoneId)
+        ? []
+        : [
+            {
+              name: 'privatelink-blob-core-windows-net'
+              properties: {
+                privateDnsZoneId: existingBlobDnsZoneId
+              }
+            }
+          ]
+    )
   }
   dependsOn: [
     monitorDnsZoneLinks
